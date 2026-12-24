@@ -4,17 +4,36 @@ local M = {}
 
 local function get_all_music_tracks()
   local tracks = {}
-  local file = io.open("lupi_manifest.txt", "r") or io.open("loaded_game/lupi_manifest.txt", "r")
+
+  local file =
+    io.open("lupi_manifest.txt", "r")
+    or io.open("loaded_game/lupi_manifest.txt", "r")
+
   if file then
     for line in file:lines() do
-      local path = line:match("^%d+%s+%d+%s+([^%s]+)")
-      if path and path:match("^music/") and line:match('"type":"binary"') then
+      -- Extrai o caminho depois do ID e do tamanho.
+      local path = line:match("^%s*%d+%s+%d+%s+([^%s]+)")
+
+      if path
+        and path:match("^music/")
+        and path:lower():match("%.las$")
+      then
         table.insert(tracks, path)
       end
     end
+
     file:close()
   end
-  if #tracks == 0 then tracks = { "music/menu", "music/w1", "music/w2" } end
+
+  -- Fallback usando a nova extensão.
+  if #tracks == 0 then
+    tracks = {
+      "music/menu.las",
+      "music/w1.las",
+      "music/w2.las"
+    }
+  end
+
   table.sort(tracks)
   return tracks
 end
@@ -29,6 +48,7 @@ local browser = {
 }
 
 local music_playing = false
+local play_once = false
 local global_volume = 1.0
 local saved_volume  = 1.0
 local audio_channels_index = 1
@@ -40,6 +60,7 @@ local key_repeat = {
   rate = 0.05,
   last_key = nil
 }
+local ch_repeat = { timer = 0, delay = 0.3, rate = 0.05, last = nil, step = 1 }
 local last_time = 0
 
 local channel_defs = {}
@@ -48,6 +69,8 @@ local function add_ch(name, mask_obj)
 end
 add_ch("CH_1", CH_1); add_ch("CH_2", CH_2); add_ch("CH_3", CH_3); add_ch("CH_4", CH_4)
 add_ch("CH_5", CH_5); add_ch("CH_6", CH_6); add_ch("CH_7", CH_7); add_ch("CH_8", CH_8)
+add_ch("CH_9", CH_9); add_ch("CH_10", CH_10); add_ch("CH_11", CH_11); add_ch("CH_12", CH_12)
+add_ch("CH_13", CH_13); add_ch("CH_14", CH_14); add_ch("CH_15", CH_15); add_ch("CH_16", CH_16)
 
 local audio_controls_items = {
   { id="channels", label="CANAIS  - mute/desmute canais" },
@@ -120,7 +143,11 @@ local function activate_item()
     refresh_browser()
   else
     if type(music) == "table" and music.loop then
-      music.loop(item.path, 0.5)
+      if play_once and music.play then
+        music.play(item.path, 0.5)
+      else
+        music.loop(item.path, 0.5)
+      end
       music_playing = true
       apply_global_volume()
     end
@@ -241,7 +268,7 @@ function M.update(input, frame)
         ui.print(prefix .. item.name, 180, y, color)
       end
     end
-    ui.print("SETAS/SCROLL: NAVEGAR | A/ESQ: ENTRAR/TOCAR", 176, 232, 6)
+    ui.print("SETAS: NAVEGAR | A: TOCAR (" .. (play_once and "1X" or "LOOP") .. ") | R: ALTERNA", 176, 232, 6)
     ui.print("X/DIR: VOLTAR | B: STOP | Y: CONTROLES", 176, 246, 1)
     local max_idx = #browser.items
     if max_idx > 0 then
@@ -289,8 +316,8 @@ function M.update(input, frame)
         stop_music()
       end
     end
+    if Utils.pressed(BTN_G) then play_once = not play_once end
     if Utils.pressed(BTN_Q) then LupiDebug.state = "audio_controls" return end
-    if audio_exit() then LupiDebug.state = LupiDebug.test_return_state or "room" LupiDebug.active_test = nil end
 
   elseif LupiDebug.state == "audio_controls" then
     ui.cls(0)
@@ -324,8 +351,8 @@ function M.update(input, frame)
     ui.cls(0)
     ui.print("SOM - CANAIS INDIVIDUAIS", 176, 10, 6)
     for i, ch in ipairs(channel_defs) do
-      local col, row = math.floor((i-1) / 4), (i-1) % 4
-      local x, y = 184 + col * 140, 36 + row * 20
+      local col, row = math.floor((i-1) / 8), (i-1) % 8
+      local x, y = 184 + col * 140, 36 + row * 16
       local color, status = ch.muted and 4 or 2, ch.muted and "MUDO" or "ON"
       if i == audio_channels_index then ui.rectfill(x-4, y-2, x+120, y+13, 8) end
       ui.print(string.format("%02d  %-6s %s", i, ch.name, status), x, y, color)
@@ -336,14 +363,34 @@ function M.update(input, frame)
     ui.print("R: Liga todos os canais", 184, 206, 1)
     ui.print("CIMA/BAIXO: SELECIONAR | A: LIGAR/DESLIGAR", 176, 235, 6)
     ui.print("BAIXO+B: VOLTAR", 176, 248, 1)
-    if Utils.pressed(UP) then audio_channels_index = math.max(1, audio_channels_index - 1) end
-    if Utils.pressed(DOWN) and not Utils.held(BTN_X) then audio_channels_index = math.min(#channel_defs, audio_channels_index + 1) end
+    local n = #channel_defs
+    local dir, step = nil, 1
+    if Utils.held(UP) then dir = "up"
+    elseif Utils.held(DOWN) and not Utils.held(BTN_X) then dir = "down"
+    elseif Utils.held(LEFT) then dir = "up"; step = 8
+    elseif Utils.held(RIGHT) then dir = "down"; step = 8 end
+    local function move(d, s)
+      if d == "up" then audio_channels_index = ((audio_channels_index - 1 - s) % n) + 1
+      else audio_channels_index = ((audio_channels_index - 1 + s) % n) + 1 end
+    end
+    if dir then
+      local just = Utils.pressed(UP) or Utils.pressed(DOWN) or Utils.pressed(LEFT) or Utils.pressed(RIGHT)
+      if just or dir ~= ch_repeat.last or step ~= ch_repeat.step then
+        ch_repeat.last = dir; ch_repeat.step = step; ch_repeat.timer = ch_repeat.delay
+        move(dir, step)
+      else
+        ch_repeat.timer = ch_repeat.timer - dt
+        if ch_repeat.timer <= 0 then ch_repeat.timer = ch_repeat.rate; move(dir, step) end
+      end
+    else
+      ch_repeat.last = nil; ch_repeat.timer = 0
+    end
     if Utils.pressed(BTN_Z) then local ch = channel_defs[audio_channels_index] ch.muted = not ch.muted apply_channel_state() end
     if Utils.pressed(BTN_F) then set_all_channels(true) end
     if Utils.pressed(BTN_G) then set_all_channels(false) end
     for i, ch in ipairs(channel_defs) do
-      local col, row = math.floor((i-1) / 4), (i-1) % 4
-      local x, y = 184 + col * 140, 36 + row * 20
+      local col, row = math.floor((i-1) / 8), (i-1) % 8
+      local x, y = 184 + col * 140, 36 + row * 16
       if input.mx >= x and input.mx <= x+120 and input.my >= y-2 and input.my <= y+13 then
           if Utils.mouse_left(input.bits) and not input.previous_mouse_left then ch.muted = not ch.muted apply_channel_state() end
       end
@@ -365,15 +412,21 @@ function M.update(input, frame)
       Y = "100%", X = "FADE IN", A = "FADE OUT", B = "MUTE",
       L = "-10%", R = "+10%",
     }, 165)
-    ui.print("BAIXO+B: VOLTAR", 176, 246, 6)
+    ui.print("L+A: FADE 20S (CLAMP 10S) | BAIXO+B: VOLTAR", 176, 246, 6)
     if Utils.pressed(UP) then global_volume = math.min(1, global_volume + 0.10); apply_global_volume() end
     if Utils.pressed(DOWN) and not Utils.held(BTN_X) then global_volume = math.max(0, global_volume - 0.10); apply_global_volume() end
     if Utils.pressed(LEFT) then global_volume = math.max(0, global_volume - 0.01); apply_global_volume() end
     if Utils.pressed(RIGHT) then global_volume = math.min(1, global_volume + 0.01); apply_global_volume() end
     if Utils.pressed(BTN_F) then global_volume = math.max(0, global_volume - 0.10); apply_global_volume() end
     if Utils.pressed(BTN_G) then global_volume = math.min(1, global_volume + 0.10); apply_global_volume() end
-    if Utils.pressed(BTN_Q) then global_volume = 1.0 apply_global_volume() end
-    if Utils.pressed(BTN_Z) then if type(music) == "table" and music.volume then music.volume(0.0, 4.0) global_volume = 0 end end
+    if Utils.pressed(BTN_Q) then global_volume = 1.0 if type(music)=="table" and music.volume then music.volume(1.0) end end
+    if Utils.pressed(BTN_Z) then
+      if type(music) == "table" and music.volume then
+        local fade = Utils.held(BTN_F) and 20.0 or 4.0
+        music.volume(0.0, fade)
+        global_volume = 0
+      end
+    end
     if Utils.pressed(BTN_E) then if type(music) == "table" and music.volume then music.volume(1.0, 4.0) global_volume = 1.0 end end
     if Utils.pressed(BTN_X) and not Utils.held(DOWN) then toggle_mute() end
     if audio_exit() then LupiDebug.state = "audio_controls" end

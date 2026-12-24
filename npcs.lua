@@ -14,7 +14,8 @@ M.list = {
   {id="readtext",x=1185,y=92,color=13,title="READTEXT",desc="Teste de digitacao"},
   {id="mouse",x=1390,y=92,color=9,title="MOUSE",desc="Arrastar sprite e colisao"},
   {id="audio",x=1185,y=175,color=4,title="SOM",desc="Volume, musica e canais"},
-  {id="summary",x=265,y=175,color=6,title="TODOS TESTES",desc="Resumo e selecao de testes"}
+  {id="summary",x=265,y=175,color=6,title="TODOS TESTES",desc="Resumo e selecao de testes"},
+  {id="util",x=1510,y=175,color=11,title="UTIL",desc="Matematica, vetores e colisao"}
 }
 
 function M.find_near(player_x, player_y)

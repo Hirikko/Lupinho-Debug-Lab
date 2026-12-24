@@ -4,9 +4,8 @@ VIEW_X, WORLD_MIN, WORLD_W = 160, 165, 1600
 LUPI_HARDWARE_CONSTRAINTS = true
 LUPI_LUA_WATCHDOG = true
 LUPI_HARDWARE_DEBUG_OVERLAY = true
-LUPI_HARDWARE_DEBUG_OVERLAY_RECT = { x0 = 0, y0 = 0, x1 = 164, y1 = 270, col = 2 }
+LUPI_HARDWARE_DEBUG_OVERLAY_RECT = { x0 = 0, y0 = 0, x1 = 164, y1 = 270, col = 6 }
 LUPI_HARDWARE_DEBUG_OVERLAY_ALPHA = 0.5
-
 require "palette"
 
 local debug_ui_palette = {
@@ -80,7 +79,8 @@ local testes = {
   mouse     = require "testes.mouse",
   estresse  = require "testes.estresse",
   audio     = require "testes.audio",
-  lista     = require "testes.lista"
+  lista     = require "testes.lista",
+  util      = require "testes.util"
 }
 
 LupiDebug = {
@@ -155,6 +155,7 @@ function LupiDebug.begin_test(id, return_to)
   elseif id == "mouse" then LupiDebug.state = "mouse"
   elseif id == "system" then LupiDebug.state = "system"
   elseif id == "audio" then LupiDebug.state = "audio_menu"
+  elseif id == "util" then testes.util.reset(); LupiDebug.state = "util"
   elseif id == "summary" then testes.lista.reset(); LupiDebug.state = "summary"
   else testes.estresse.reset(); LupiDebug.state = "stress" end
 end
@@ -276,6 +277,7 @@ function update(frame)
   elseif state=="audio_menu" or state=="audio_controls" or state=="audio_channels" or state=="audio_volume" then testes.audio.update(input, frame)
   elseif state=="mouse" then testes.mouse.update(input, frame)
   elseif state=="system" then testes.sistema.update(input, frame)
+  elseif state=="util" then testes.util.update(input, frame)
   elseif state=="summary" then testes.lista.update(input, frame)
   elseif state=="stress" then testes.estresse.update(input, frame)
   end

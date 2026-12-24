@@ -27,6 +27,15 @@ Todos os controles do jogo (no teste de CONTROLE e no teste de SOM) agora seguem
 - **`ui.peektext()`**: Permite ver o próximo caractere do buffer de teclado sem consumi-lo.
 - **Backspace**: Suporte nativo para apagar caracteres no teste READTEXT.
 
+### 5. Teste de SOM (canais / fade / 1× / loop)
+- Navegador de músicas (`.las` no modo novo, `.fur` no legado) com auto-repeat.
+- **R** alterna o modo de reprodução **1X / LOOP**; **A** toca; **B** stop (fade 0,5 s).
+- Tela **CANAIS**: mute/desmute individual (CH_1..CH_16) com navegação **cíclica + auto-repeat**;
+  **L** desliga todos, **R** liga todos.
+- Tela **VOLUME**: fade-in/out de 4 s; **Y** = 100% com fade padrão (0,05 s);
+  **L+A** pede fade de 20 s → clamp para 10 s.
+- Chips validados: NES, VRC6, MMC5, SNES, SN76489/PSG, YM2612-FM, GB.
+
 ---
 
 ## Conteúdo:
@@ -142,7 +151,8 @@ Funciona no mesmo fluxo de um jogo lupi comum.
 
 1. Coloque game.lua e palette-debug.lua na raiz do pacote do jogo.
 2. copie vários sprites para a pasta sprites, vários png para o teste dos sprites.
-3. em lupi-codec, você vai usar lua run.lua pasta-jogo/ pasta-release/
+3. em lupi-codec, coloque o jogo em `jogo/` e rode `lua run.lua jogo releases`
+   (o release sai em `releases/releases/<timestamp>/`).
 4. o conteúdo de releases, você compacta .zip e renomeia para .lupi
 
 ---

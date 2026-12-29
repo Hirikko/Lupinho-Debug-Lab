@@ -1,50 +1,79 @@
 -- testes/audio.lua
+-- Browser de música + 3 subtestes: CANAIS, VOLUME e SFX.
+-- As faixas vêm do lupi_manifest.txt do release (sem fallback hardcoded).
 local Utils = require "utils"
 local M = {}
 
-local function get_all_music_tracks()
-  local tracks = {}
-
-  local file =
-    io.open("lupi_manifest.txt", "r")
-    or io.open("loaded_game/lupi_manifest.txt", "r")
-
-  if file then
-    for line in file:lines() do
-      -- Extrai o caminho depois do ID e do tamanho.
-      local path = line:match("^%s*%d+%s+%d+%s+([^%s]+)")
-
-      if path
-        and path:match("^music/")
-        and path:lower():match("%.las$")
-      then
-        table.insert(tracks, path)
-      end
-    end
-
-    file:close()
+-- ============================================================
+-- LEITURA DO MANIFEST
+-- O release gera lupi_manifest.txt: "cursor size path meta_json".
+-- Debug Lab roda com LUPI_DEV_LIBS = true, então io está disponível.
+-- ============================================================
+local function ler_manifest_texto()
+  if type(io) ~= "table" or not io.open then return nil end
+  local f = io.open("lupi_manifest.txt", "r")
+  if not f then return nil end
+  local entries = {}
+  for line in f:lines() do
+    local path = line:match("^%d+%s+%d+%s+(%S+)")
+    if path then table.insert(entries, { path = path }) end
   end
-
-  -- Fallback usando a nova extensão.
-  if #tracks == 0 then
-    tracks = {
-      "music/menu.las",
-      "music/w1.las",
-      "music/w2.las"
-    }
-  end
-
-  table.sort(tracks)
-  return tracks
+  f:close()
+  if #entries == 0 then return nil end
+  return entries
 end
 
-local all_tracks = get_all_music_tracks()
+local function carregar_entries()
+  local txt = ler_manifest_texto()
+  if txt then return txt end
+  -- segunda opção: engine expondo como módulo Lua
+  local ok, m = pcall(require, "lupi_manifest")
+  if ok and type(m) == "table" then return m end
+  return {}
+end
 
+-- .las (e .fur de releases legados) em music/ -> música
+-- .lfx em music/sfx/<colecao>/               -> efeitos
+local function get_all_tracks()
+  local music_tracks, sfx_tracks = {}, {}
+  for _, e in ipairs(carregar_entries()) do
+    local p = (type(e) == "table") and e.path or e
+    if type(p) == "string" then
+      local low = p:lower()
+      if low:match("^music/") then
+        if low:match("%.las$") or low:match("%.fur$") then
+          table.insert(music_tracks, p)
+        elseif low:match("%.lfx$") and low:match("^music/sfx/") then
+          table.insert(sfx_tracks, p)
+        end
+      end
+    end
+  end
+  table.sort(music_tracks)
+  table.sort(sfx_tracks)
+  return music_tracks, sfx_tracks
+end
+
+local all_music_tracks, all_sfx_tracks = get_all_tracks()
+
+local function sem_extensao(p)
+  return (p:gsub("%.[%a][%w]*$", ""))
+end
+
+-- rótulo curto: "bfxr/jump" em vez de "music/sfx/bfxr/jump.lfx"
+local function rotulo_sfx(p)
+  local rel = p:sub(#"music/sfx/" + 1)
+  return sem_extensao(rel)
+end
+
+-- ============================================================
+-- BROWSER DE MÚSICA
+-- ============================================================
 local browser = {
   current_dir = "music/",
   items = {},
   index = 1,
-  scroll = 0
+  scroll = 0,
 }
 
 local music_playing = false
@@ -54,14 +83,19 @@ local saved_volume  = 1.0
 local audio_channels_index = 1
 local audio_controls_index = 1
 
-local key_repeat = {
-  timer = 0,
-  delay = 0.3,
-  rate = 0.05,
-  last_key = nil
-}
-local ch_repeat = { timer = 0, delay = 0.3, rate = 0.05, last = nil, step = 1 }
+local key_repeat = { timer = 0, delay = 0.3, rate = 0.05, last_key = nil }
+local ch_repeat  = { timer = 0, delay = 0.3, rate = 0.05, last = nil, step = 1 }
+local sfx_repeat = { timer = 0, delay = 0.3, rate = 0.05, last = nil }
 local last_time = 0
+
+-- ============================================================
+-- TESTE DE SFX
+-- ============================================================
+local sfx_index  = 1
+local sfx_scroll = 0
+local sfx_volume = 1.0
+local sfx_status = ""
+local SFX_VISIBLE = 14
 
 local channel_defs = {}
 local function add_ch(name, mask_obj)
@@ -75,6 +109,7 @@ add_ch("CH_13", CH_13); add_ch("CH_14", CH_14); add_ch("CH_15", CH_15); add_ch("
 local audio_controls_items = {
   { id="channels", label="CANAIS  - mute/desmute canais" },
   { id="volume",   label="VOLUME  - volume geral" },
+  { id="sfx",      label="SFX     - teste de efeitos .lfx" },
 }
 
 local function apply_channel_state()
@@ -104,7 +139,7 @@ end
 local function refresh_browser()
   browser.items = {}
   local dir_prefix = browser.current_dir
-  for _, path in ipairs(all_tracks) do
+  for _, path in ipairs(all_music_tracks) do
     if path:sub(1, #dir_prefix) == dir_prefix then
       local rest = path:sub(#dir_prefix + 1)
       local slash = rest:find("/")
@@ -130,6 +165,17 @@ local function refresh_browser()
   browser.scroll = 0
 end
 refresh_browser()
+
+function M.reset()
+  browser.current_dir = "music/"
+  refresh_browser()
+  audio_controls_index = 1
+  audio_channels_index = 1
+  sfx_index, sfx_scroll, sfx_status = 1, 0, ""
+  key_repeat.last_key = nil; key_repeat.timer = 0
+  ch_repeat.last = nil; ch_repeat.timer = 0
+  sfx_repeat.last = nil; sfx_repeat.timer = 0
+end
 
 local function audio_exit()
   return (Utils.pressed(BTN_X) and Utils.held(DOWN)) or (Utils.pressed(DOWN) and Utils.held(BTN_X))
@@ -170,11 +216,50 @@ local function go_back()
   else
     LupiDebug.state = LupiDebug.test_return_state or "room"
     LupiDebug.active_test = nil
-    if type(music) == "table" and music.stop then
-      music.stop(0.5)
-      music_playing = false
-    end
+    stop_music()
   end
+end
+
+-- ============================================================
+-- AÇÕES DO TESTE DE SFX
+-- ============================================================
+local function sfx_tocar()
+  local p = all_sfx_tracks[sfx_index]
+  if not p then sfx_status = "lista vazia" return end
+  if type(sfx) ~= "table" or not sfx.play then
+    sfx_status = "sfx.play indisponivel"
+    return
+  end
+  local alvo = sem_extensao(p)
+  local ok = sfx.play(alvo)
+  sfx_status = (ok == false) and ("ERRO: " .. rotulo_sfx(p)) or ("OK: " .. rotulo_sfx(p))
+  ui.log("[SFX] " .. alvo)
+end
+
+local function sfx_parar_todos()
+  if type(sfx) == "table" and sfx.stop_all then
+    sfx.stop_all()
+    sfx_status = "todos parados"
+  else
+    sfx_status = "sfx.stop_all indisponivel"
+  end
+end
+
+local function sfx_aplicar_volume()
+  if type(sfx) == "table" and sfx.volume then
+    sfx.volume(sfx_volume)
+    sfx_status = string.format("volume: %d%%", math.floor(sfx_volume * 100))
+  else
+    sfx_status = "sfx.volume indisponivel"
+  end
+end
+
+local function sfx_mover(delta)
+  local n = #all_sfx_tracks
+  if n == 0 then return end
+  sfx_index = ((sfx_index - 1 + delta) % n) + 1
+  if sfx_index > sfx_scroll + SFX_VISIBLE then sfx_scroll = sfx_index - SFX_VISIBLE end
+  if sfx_index <= sfx_scroll then sfx_scroll = sfx_index - 1 end
 end
 
 local function draw_controller_model(labels, cy)
@@ -233,18 +318,26 @@ local function draw_controller_model(labels, cy)
 end
 
 function M.update(input, frame)
-  local current_time = os.clock()
+  -- Relógio derivado do frame (60 FPS): sem os.clock no sandbox.
+  local current_time = (frame or 0) / 60
   local dt = current_time - last_time
   last_time = current_time
+  if dt < 0 then dt = 0 end
   if dt > 0.1 then dt = 0.1 end
 
   if LupiDebug.state == "audio_menu" then
     ui.cls(0)
-    ui.print("SOM - NAVEGADOR", 176, 10, 6)
+    ui.print("SOM - MUSICAS", 176, 10, 6)
     local display_path = "/" .. browser.current_dir
     if #display_path > 45 then display_path = "..." .. display_path:sub(-42) end
     ui.print("DIR: " .. display_path, 176, 24, 2)
     Utils.panel(174, 38, 292, 180, 8, 6)
+
+    if #browser.items == 0 then
+      ui.print("Nenhuma musica .las encontrada em music/", 180, 60, 4)
+      ui.print("Confira o lupi_manifest.txt do release.", 180, 76, 1)
+    end
+
     local visible_items = 14
     if browser.index > browser.scroll + visible_items then
       browser.scroll = browser.index - visible_items
@@ -318,12 +411,13 @@ function M.update(input, frame)
     end
     if Utils.pressed(BTN_G) then play_once = not play_once end
     if Utils.pressed(BTN_Q) then LupiDebug.state = "audio_controls" return end
+    if audio_exit() then go_back() end
 
   elseif LupiDebug.state == "audio_controls" then
     ui.cls(0)
     ui.print("CONTROLES DE SOM", 176, 10, 6)
     ui.print("Escolha um submenu para testar", 176, 24, 1)
-    Utils.panel(174, 38, 292, 90, 8, 6)
+    Utils.panel(174, 38, 292, 116, 8, 6)
     local hovered = nil
     for i, item in ipairs(audio_controls_items) do
       local y = 48 + (i-1)*26
@@ -335,15 +429,15 @@ function M.update(input, frame)
     if Utils.pressed(UP) then audio_controls_index = math.max(1, audio_controls_index - 1) end
     if Utils.pressed(DOWN) and not Utils.held(BTN_X) then audio_controls_index = math.min(#audio_controls_items, audio_controls_index + 1) end
     if hovered and input.mouse_moved then audio_controls_index = hovered end
-    if Utils.pressed(BTN_Z) then
-      local id = audio_controls_items[audio_controls_index].id
-      if id == "channels" then LupiDebug.state="audio_channels" elseif id == "volume" then LupiDebug.state="audio_volume" end
-      return
+
+    local function abrir(id)
+      if id == "channels" then LupiDebug.state = "audio_channels"
+      elseif id == "volume" then LupiDebug.state = "audio_volume"
+      elseif id == "sfx" then LupiDebug.state = "audio_sfx" end
     end
+    if Utils.pressed(BTN_Z) then abrir(audio_controls_items[audio_controls_index].id) return end
     if hovered and Utils.mouse_left(input.bits) and not input.previous_mouse_left then
-      local id = audio_controls_items[hovered].id
-      if id == "channels" then LupiDebug.state="audio_channels" elseif id == "volume" then LupiDebug.state="audio_volume" end
-      return
+      abrir(audio_controls_items[hovered].id) return
     end
     if audio_exit() then LupiDebug.state = "audio_menu" end
 
@@ -428,7 +522,76 @@ function M.update(input, frame)
       end
     end
     if Utils.pressed(BTN_E) then if type(music) == "table" and music.volume then music.volume(1.0, 4.0) global_volume = 1.0 end end
+    if Utils.pressed(BTN_X) and not Utils.held(BTN_X) then end
     if Utils.pressed(BTN_X) and not Utils.held(DOWN) then toggle_mute() end
+    if audio_exit() then LupiDebug.state = "audio_controls" end
+
+  elseif LupiDebug.state == "audio_sfx" then
+    ui.cls(0)
+    ui.print("SOM - TESTE DE SFX", 176, 10, 6)
+    ui.print(string.format("music/sfx/  |  %d efeito(s)  |  volume %d%%",
+      #all_sfx_tracks, math.floor(sfx_volume * 100)), 176, 24, 2)
+    Utils.panel(174, 38, 292, 180, 8, 6)
+
+    local n = #all_sfx_tracks
+    if n == 0 then
+      ui.print("Nenhum .lfx encontrado em music/sfx/", 180, 60, 4)
+      ui.print("Rode o codec com um .bcol no projeto.", 180, 76, 1)
+    end
+
+    local hovered = nil
+    for i = 1, SFX_VISIBLE do
+      local idx = i + sfx_scroll
+      local p = all_sfx_tracks[idx]
+      if p then
+        local y = 42 + (i-1)*12
+        local bx1, by1, bx2, by2 = 176, y-1, 464, y+10
+        local is_hover = (input.mx >= bx1 and input.mx <= bx2 and input.my >= by1 and input.my <= by2)
+        if is_hover then hovered = idx end
+        if idx == sfx_index or is_hover then ui.rectfill(bx1, by1, bx2, by2, 3) end
+        ui.print(string.format("%02d  %s", idx, rotulo_sfx(p)), 180, y, 1)
+      end
+    end
+
+    ui.print("Status: " .. sfx_status, 176, 222, 6)
+    ui.print("CIMA/BAIXO: NAVEGAR | A: TOCAR | B: PARAR TODOS", 176, 234, 6)
+    ui.print("Y: VOL -10% | X: VOL +10% | BAIXO+B: VOLTAR", 176, 248, 1)
+
+    if n > 0 then
+      if hovered then sfx_index = hovered end
+      local dir = nil
+      if Utils.held(UP) then dir = "up"
+      elseif Utils.held(DOWN) and not Utils.held(BTN_X) then dir = "down" end
+      if dir then
+        local just = Utils.pressed(UP) or Utils.pressed(DOWN)
+        if just or dir ~= sfx_repeat.last then
+          sfx_repeat.last = dir; sfx_repeat.timer = sfx_repeat.delay
+          sfx_mover(dir == "up" and -1 or 1)
+        else
+          sfx_repeat.timer = sfx_repeat.timer - dt
+          if sfx_repeat.timer <= 0 then
+            sfx_repeat.timer = sfx_repeat.rate
+            sfx_mover(dir == "up" and -1 or 1)
+          end
+        end
+      else
+        sfx_repeat.last = nil; sfx_repeat.timer = 0
+      end
+      if input.wheel_y > 0 then sfx_mover(-1) end
+      if input.wheel_y < 0 then sfx_mover(1) end
+
+      if Utils.pressed(BTN_Z) or (input.left_now and not input.previous_mouse_left) then
+        sfx_tocar()
+      end
+    end
+
+    if Utils.pressed(BTN_X) and not Utils.held(DOWN) then sfx_parar_todos() end
+    if Utils.pressed(BTN_Q) then
+      sfx_volume = math.max(0, sfx_volume - 0.1); sfx_aplicar_volume()
+    end
+    if Utils.pressed(BTN_E) then
+      sfx_volume = math.min(1, sfx_volume + 0.1); sfx_aplicar_volume()
+    end
     if audio_exit() then LupiDebug.state = "audio_controls" end
   end
 end

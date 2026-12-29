@@ -1,6 +1,17 @@
 -- testes/readtext.lua
 local Utils = require "utils"
 local M = {}
+local function utf8_chars(s)
+  local t, i = {}, 1
+  while i <= #s do
+    local b = s:byte(i)
+    local n = 1
+    if b >= 0xF0 then n = 4 elseif b >= 0xE0 then n = 3 elseif b >= 0xC0 then n = 2 end
+    t[#t+1] = s:sub(i, i+n-1)
+    i = i + n
+  end
+  return t
+end
 local notes = ""
 local readtext_supported = type(ui.readtext) == "function"
 local peektext_supported = type(ui.peektext) == "function"
@@ -32,7 +43,7 @@ function M.update(input, frame)
           notes=notes:sub(1,i-1)
         end
       elseif ch=="\r" or ch=="\n" then notes=notes.."\n"
-      elseif ch:match("^[%g%s]$") then notes=notes..ch end
+      elseif ch:byte(1) >= 32 and ch:byte(1) ~= 127 then notes=notes..ch end
     end
   end
 
@@ -57,27 +68,31 @@ function M.update(input, frame)
   local shown=notes
   if #shown>600 then shown=shown:sub(#shown-600+1) end
 
+  local MAXW = 272
   local lines={}
   for source_line in (shown.."\n"):gmatch("(.-)\n") do
-    local rest=source_line
-    while #rest>44 do
-      lines[#lines+1]=rest:sub(1,44)
-      rest=rest:sub(45)
+    local cur=""
+    for _,ch in ipairs(utf8_chars(source_line)) do
+      local trial=cur..ch
+      if ui.text_width(trial,0) > MAXW and #cur>0 then
+        lines[#lines+1]=cur
+        cur=ch
+      else
+        cur=trial
+      end
     end
-    lines[#lines+1]=rest
+    lines[#lines+1]=cur
   end
 
   local first=math.max(1,#lines-12)
   for i=first,#lines do
-    local visible=lines[i]
-    if #visible>44 then visible=visible:sub(1,44) end
-    ui.print(visible, 184, 73+(i-first)*10, 1)
+    ui.print(lines[i], 184, 73+(i-first)*10, 1)
   end
 
   if not readtext_supported then
     ui.print("ERRO: ui.readtext nao existe nesta API", 174, 220, 3)
   else
-    ui.print("Caracteres recebidos: "..#notes, 174, 220, 2)
+    ui.print("Caracteres recebidos: "..#utf8_chars(notes), 174, 220, 2)
   end
   ui.print("CLIQUE DIREITO: SAIR PARA A SALA", 184, 246, 6)
 end

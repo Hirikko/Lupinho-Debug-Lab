@@ -16,10 +16,16 @@ local summary_tests = {
   { id="control",  label="CONTROLE - botoes do gamepad" },
   { id="colors",   label="CORES - paleta e indices" },
   { id="readtext", label="READTEXT - entrada de texto" },
-  { id="audio",    label="SOM - canais, volume, musica" },
+  { id="audio", label="ÁUDIO - música e efeitos sonoros (.lfx)" },
+  { id="sfx",  label="SFX - efeitos sonoros .lfx" },
   { id="mouse",    label="MOUSE - arrastar Sonic CPU" },
   { id="system",   label="SISTEMA - memoria, CPU, FPS" },
   { id="util",     label="UTIL - matematica, vetores e colisao" },
+  { id="api",      label="API - relatorio novo/legado (Y alterna)" },
+  { id="fontes",   label="FONTES - texto e fontes custom" },
+  { id="storage", label="STORAGE - save/load, limites e status" },
+  { id="imagens",  label="IMAGENS - ui.img, ui.grid, ui.lgf" },
+  { id="layout",  label="LAYOUT - ui.layout, Box/Text/Image/Custom (14 exemplos)" },
 }
 
 local function clamp_scroll()
